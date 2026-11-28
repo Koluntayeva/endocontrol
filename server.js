@@ -587,18 +587,20 @@ nsRoute('POST', '/health-import/?', ctx => {
   const lines = Array.isArray(b.values) ? b.values.map(String) : String(b.data || b.text || '').split(/\r?\n/);
   if (lines.length > 20000) throw bad('too_many');
   const iso = /(\d{4}-\d{2}-\d{2})[T ](\d{1,2}:\d{2}(?::\d{2})?(?:[.,]\d+)?)\s*(Z|[+-]\d{2}:?\d{2})?/;
-  const pts = [];
+  const pts = [], skipped = [];
+  const skip = line => { if (skipped.length < 5) skipped.push(line.slice(0, 80)); };
   for (const line of lines) {
+    if (!line.trim()) continue;
     const m = iso.exec(line);
-    if (!m) continue;
+    if (!m) { skip(line); continue; }
     const date = Date.parse(`${m[1]}T${m[2].replace(',', '.')}${m[3] ? m[3].replace(/^([+-]\d{2})(\d{2})$/, '$1:$2') : ''}`);
     const rest = line.slice(0, m.index) + ' ' + line.slice(m.index + m[0].length);
     const n = /(\d+(?:[.,]\d+)?)/.exec(rest.replace(/\|/g, ' '));
-    if (!Number.isFinite(date) || !n) continue;
+    if (!Number.isFinite(date) || !n) { skip(line); continue; }
     let v = Number(n[1].replace(',', '.'));
     const mg = /mg/i.test(rest) || (!/mmol|ммоль/i.test(rest) && v >= 35);
     if (!mg) v *= 18.0182;
-    if (v < 20 || v > 600 || date > Date.now() + 10 * 60e3) continue;
+    if (v < 20 || v > 600 || date > Date.now() + 10 * 60e3) { skip(line); continue; }
     pts.push({ date, sgv: Math.round(v) });
   }
   pts.sort((a, z) => a.date - z.date);
@@ -610,7 +612,7 @@ nsRoute('POST', '/health-import/?', ctx => {
   });
   if (docs.length) ns.insertEntries(db, u.id, docs, 'api');
   const last = docs[docs.length - 1];
-  return { ok: true, received: lines.filter(l => l.trim()).length, imported: docs.length, last: last ? new Date(last.date).toISOString() : null };
+  return { ok: true, received: lines.filter(l => l.trim()).length, imported: docs.length, last: last ? new Date(last.date).toISOString() : null, ...(skipped.length ? { skipped } : {}) };
 });
 nsRoute('DELETE', '/entries(?:/(?<spec>[^/]+))?', ctx => {
   const u = nsNeed(ctx, true);
