@@ -321,3 +321,43 @@ test('Apple Health import: an iPhone Shortcut sends date|value|unit lines with t
     assert.equal(r.status, 401);
   } finally { server.close(); }
 });
+
+test('AiDEX cloud: a follower account logs in, finds the shared patient and reads 1-minute readings in local time', async () => {
+  const bridges = require('../lib/bridges');
+  const realFetch = global.fetch;
+  const seen = [];
+  global.fetch = async (url, opts = {}) => {
+    seen.push({ url: String(url), opts });
+    const u = new URL(url);
+    const json = o => ({ status: 200, text: async () => JSON.stringify(o) });
+    if (u.pathname.endsWith('/user/loginByPassword')) {
+      const b = JSON.parse(opts.body);
+      return json(b.password === crypto.createHash('md5').update('pw123456').digest('hex') ? { code: 200, data: { token: 'tok', userId: 'follower' } } : { code: 79865, msg: 'wrong' });
+    }
+    assert.equal(opts.headers.token, 'tok');
+    if (u.pathname.endsWith('/userAuthorization/findUserAuthorizationList')) return json({ code: 200, data: [{ dataProviderId: 'child-1', providerAlias: 'Айлан' }] });
+    if (u.pathname.endsWith('/cgmRecord/getCgmRecordsByPageInfoWithoutRaw')) {
+      assert.equal(u.searchParams.get('userId'), 'child-1');
+      return json({ code: 200, data: [
+        { glucose: 230.0, appTime: '2026-11-28 18:47:00', appTimeZone: 'Asia/Almaty', glucoseIsValid: 1 },
+        { glucose: 225.0, appTime: '2026-11-28 18:46:00', appTimeZone: 'Asia/Almaty', glucoseIsValid: 1 },
+        { glucose: 999.0, appTime: '2026-11-28 18:48:00', appTimeZone: 'Asia/Almaty', glucoseIsValid: 0 },
+      ] });
+    }
+    return { status: 404, text: async () => '' };
+  };
+  try {
+    const dbm = require('../lib/db'), sec = require('../lib/security');
+    const db = dbm.open(process.env.DATA_DIR);
+    const uid = Number(db.prepare(`INSERT INTO users (email, pass_hash, name, role, lang, units, api_secret_enc, api_secret_sha1, created_at) VALUES (?,?,?,?,?,?,?,?,?)`)
+      .run('ax@e.st', 'x', 'A', 'patient', 'ru', 'mmol', sec.encrypt('s'), sec.sha1('ax-unique'), new Date().toISOString()).lastInsertRowid);
+    db.prepare('INSERT INTO bridges (user_id, kind, config_enc, status) VALUES (?,?,?,\'pending\')').run(uid, 'aidex', sec.encrypt(JSON.stringify({ username: '+7700', password: 'pw123456' })));
+    const r = await bridges.runOne(db, db.prepare('SELECT * FROM bridges WHERE user_id=?').get(uid));
+    assert.equal(r.ok, true, r.message);
+    assert.equal(r.count, 2);
+    const rows = db.prepare('SELECT date, sgv, direction FROM entries WHERE user_id=? ORDER BY date').all(uid);
+    assert.deepEqual(rows.map(x => [new Date(x.date).toISOString(), x.sgv]), [['2026-11-28T13:46:00.000Z', 225], ['2026-11-28T13:47:00.000Z', 230]]);
+    assert.equal(rows[1].direction, 'DoubleUp'); // +5 mg/dL in one minute
+    assert.ok(seen[0].url.startsWith('https://china.pancares.com/backend/aidex-x/'));
+  } finally { global.fetch = realFetch; }
+});

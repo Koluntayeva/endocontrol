@@ -629,7 +629,7 @@
   }
 
   function sourcesHtml(me) {
-    const names = { librelinkup: 'LibreLinkUp', dexcom: 'Dexcom Share', nightscout: 'Nightscout' };
+    const names = { librelinkup: 'LibreLinkUp', dexcom: 'Dexcom Share', nightscout: 'Nightscout', aidex: 'AiDEX' };
     let h = me.bridges.map(b => `<div class="status"><span class="dot ${b.status === 'ok' ? 'ok' : b.status === 'error' ? 'err' : 'wait'}"></span><div class="grow">
       <b>${esc(names[b.kind] || b.kind)}</b><div class="small muted">${b.status === 'ok' ? esc(t('bridgeOk', { time: b.last_data ? ago(b.last_data) : '—' })) : b.status === 'error' ? esc(bridgeErr(b.last_error)) : esc(t('bridgeWait'))}</div></div></div>`).join('');
     if (me.last && !me.bridges.some(b => b.kind === me.last.source)) h += `<div class="status"><span class="dot ok"></span><div class="grow"><b>${esc(me.last.device || t('uploaderApp'))}</b><div class="small muted">${esc(t('lastValue'))}: ${esc(ago(me.last.date))}</div></div></div>`;
@@ -867,6 +867,7 @@
     xdrip: { title: 'xDrip+ (Android)', uploader: true, steps: 'stepsXdrip' },
     iosapps: { title: 'Spike · Diabox · Tomato · Shuggah (iPhone)', uploader: true, steps: 'stepsIos' },
     health: { title: t('healthTitle'), health: true },
+    aidex: { title: t('aidexTitle'), badge: 'easiest', form: 'aidex' },
     loop: { title: 'Loop · Trio · iAPS · AndroidAPS', uploader: true, steps: 'stepsLoop' },
     nspull: { title: t('nsPullTitle'), form: 'nightscout' },
     csv: { title: t('csvTitle'), csv: true },
@@ -876,7 +877,7 @@
     { id: 'dexcom', ic: 'sensor', name: 'Dexcom', models: 'G6 · G7 · ONE · ONE+ · Stelo', methods: ['dexshare', 'xdrip', 'iosapps', 'health', 'csv'] },
     { id: 'medtronic', ic: 'pump', name: 'Medtronic', models: 'Guardian 3 · 4 · Simplera · 780G', methods: ['csv', 'nspull'] },
     { id: 'eversense', ic: 'sensor', name: 'Eversense', models: 'E3 · 365', methods: ['xdrip', 'csv'] },
-    { id: 'other', ic: 'sensor', name: 'otherCgm', models: 'Sibionics · Aidex · Ottai · Syai · Linx · Glunovo · Yuwell · i3 · Medtrum', methods: ['health', 'juggluco', 'xdrip', 'iosapps', 'csv'] },
+    { id: 'other', ic: 'sensor', name: 'otherCgm', models: 'Sibionics · Aidex · Ottai · Syai · Linx · Glunovo · Yuwell · i3 · Medtrum', methods: ['aidex', 'health', 'juggluco', 'xdrip', 'iosapps', 'csv'] },
     { id: 'pump', ic: 'pump', name: 'aidSystems', models: 'Loop · Trio · iAPS · AndroidAPS · Omnipod 5 (CSV)', methods: ['loop', 'csv'] },
     { id: 'ns', ic: 'moon', name: 'Nightscout', models: 'nsModels', methods: ['nspull', 'xdrip'] },
     { id: 'meter', ic: 'bg', name: 'meterName', models: 'meterModels', methods: ['csv'] },
@@ -904,6 +905,10 @@
           <div><label>${esc(t('password'))}</label><input name="password" type="password" required autocomplete="off"></div>
           <div><label>${esc(t('region'))}</label><select name="region"><option value="ous">${esc(t('regionOus'))}</option><option value="us">USA</option><option value="jp">日本 / Japan</option></select></div>
           <div><button class="btn">${esc(t('connect'))}</button></div></form>` : ''}
+        ${M.form === 'aidex' ? `<ol class="steps">${t('stepsAidex').split('|').map(s => `<li>${esc(s)}</li>`).join('')}</ol>
+          <form data-bridge="aidex" class="grid g3"><div><label>${esc(t('aidexUser'))}</label><input name="username" required autocomplete="off"></div>
+          <div><label>${esc(t('password'))}</label><input name="password" type="password" required autocomplete="off"></div>
+          <div><button class="btn">${esc(t('connect'))}</button></div></form><div class="tiny muted">${esc(t('aidexNote'))}</div>` : ''}
         ${M.form === 'nightscout' ? `<p class="small">${esc(t('nsPullText'))}</p>
           <form data-bridge="nightscout" class="grid g3"><div><label>URL</label><input name="url" type="url" placeholder="https://…" required></div>
           <div><label>${esc(t('nsToken'))}</label><input name="token" autocomplete="off"></div><div><label>${esc(t('apiSecret'))} (${esc(t('optional'))})</label><input name="secret" type="password" autocomplete="off"></div>

@@ -412,7 +412,7 @@ route('DELETE', '/app/treatments/:id', async ctx => {
 });
 
 // Cloud bridges
-const BRIDGE_KINDS = ['librelinkup', 'dexcom', 'nightscout'];
+const BRIDGE_KINDS = ['librelinkup', 'dexcom', 'nightscout', 'aidex'];
 route('POST', '/app/bridges', async ctx => {
   const u = requireUser(ctx); const b = await jsonBody(ctx.req);
   if (!sec.rateLimit('bridge:' + u.id, 12, 3600e3)) throw new HttpError(429, 'rate_limited');
@@ -421,6 +421,7 @@ route('POST', '/app/bridges', async ctx => {
   let cfg;
   if (b.kind === 'librelinkup') { if (!emailOk(c.email) || !c.password) throw bad('missing_fields'); cfg = { email: c.email, password: String(c.password), region: str(c.region, 4).toUpperCase() || 'EU' }; }
   if (b.kind === 'dexcom') { if (!c.username || !c.password) throw bad('missing_fields'); cfg = { username: str(c.username), password: String(c.password), region: ['us', 'ous', 'jp'].includes(c.region) ? c.region : 'ous' }; }
+  if (b.kind === 'aidex') { if (!c.username || !c.password) throw bad('missing_fields'); cfg = { username: str(c.username, 100), password: String(c.password).slice(0, 200) }; }
   if (b.kind === 'nightscout') { if (!/^https:\/\//i.test(c.url || '')) throw bad('bad_url'); cfg = { url: str(c.url, 300), token: str(c.token, 200) || undefined, secret: c.secret ? String(c.secret) : undefined }; }
   db.prepare(`INSERT INTO bridges (user_id, kind, config_enc, status) VALUES (?,?,?,'pending')
     ON CONFLICT(user_id, kind) DO UPDATE SET config_enc=excluded.config_enc, status='pending', last_error=NULL, last_poll=NULL`).run(u.id, b.kind, sec.encrypt(JSON.stringify(cfg)));
