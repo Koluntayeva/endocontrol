@@ -1,0 +1,47 @@
+# EndoControl on your own server (a VPS in Kazakhstan, for example).
+# Runs three containers: the app, Caddy (HTTPS certificates from Let's Encrypt, renewed automatically)
+# and a nightly backup of the database. Settings come from the .env file next to this one.
+# Start: docker compose up -d --build     Update: git pull && docker compose up -d --build
+services:
+  app:
+    build: ../..
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      PORT: "1337"
+      DATA_DIR: /app/data
+      PUBLIC_URL: https://${DOMAIN}
+    volumes:
+      - ./data:/app/data
+    expose:
+      - "1337"
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      DOMAIN: ${DOMAIN}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    depends_on:
+      - app
+
+  backup:
+    build: ../..
+    restart: unless-stopped
+    user: root
+    environment:
+      KEEP_DAYS: ${BACKUP_KEEP_DAYS:-30}
+    volumes:
+      - ./data:/app/data
+      - ./backups:/backups
+    entrypoint: ["/bin/sh", "/app/scripts/backup-loop.sh"]
+
+volumes:
+  caddy-data:
+  caddy-config:
