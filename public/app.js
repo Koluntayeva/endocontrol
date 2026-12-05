@@ -1398,7 +1398,7 @@
     const vel = ECG.velocity(hs);
     const lastH = hs[hs.length - 1], lastW = pts.filter(p => p.weight).pop(), lastB = pts.filter(p => p.bmi).pop();
     const nowM = birth ? ECG.ageMonths(birth, Date.now()) : null;
-    const ro = share || g.readOnly;
+    const ro = g.readOnly;
 
     const profile = ro ? '' : `<div class="card"><h2 class="hic">${icon('settings')}${esc(t('grProfile'))}</h2>
       <form id="grp" class="grid g2">
@@ -1440,25 +1440,26 @@
         <td>${p.height ? `<b>${esc(num(p.height))}</b> <span class="muted small">${esc(t('grPctShort', { p: pctTxt(p.hA) }))}</span>` : '—'}</td>
         <td>${p.weight ? `<b>${esc(num(p.weight))}</b> <span class="muted small">${esc(t('grPctShort', { p: pctTxt(p.wA) }))}</span>` : '—'}</td>
         <td>${p.bmi ? `${esc(num(p.bmi))} <span class="muted small">${esc(t('grPctShort', { p: pctTxt(p.bA) }))}</span>` : '—'}</td>
-        ${ro ? '' : `<td>${p.kind === 'Growth' ? `<button class="xdel" data-grdel="${esc(p.id)}" aria-label="${esc(t('delete'))}">✕</button>` : ''}</td>`}</tr>`).join('')}</tbody></table></div>` : `<p class="muted small">${esc(t('grEmpty'))}</p>`}</div>`;
+        ${ro ? '' : `<td>${p.kind === 'Growth' ? `<button class="xdel" data-grdel="${esc(p.id)}" aria-label="${esc(t('delete'))}">✕</button>` : ''}</td>`}</tr>${p.by ? `<tr class="grby"><td colspan="${ro ? 5 : 6}" class="tiny muted">${esc(t('grByDoctor', { n: p.by }))}</td></tr>` : ''}`).join('')}</tbody></table></div>` : `<p class="muted small">${esc(t('grEmpty'))}</p>`}</div>`;
     return profile.replace('<div class="card">', '<details class="card grprof"' + (tg ? '' : ' open') + '><summary>' + esc(t('grProfile')) + (tg ? ' · ' + esc(t(sex === 'f' ? 'grGirl' : 'grBoy')) + ', ' + esc(fmtDate(Date.parse(birth))) : '') + '</summary><div>').replace(/<\/form><\/div>$/, '</form></div></details>')
       + tiles + add + charts + table + `<p class="small muted">${esc(t('grSource'))}</p>`;
   }
-  function wireGrowth(redraw) {
+  function wireGrowth(redraw, share) {
+    const q = share ? '?share=' + encodeURIComponent(share) : '';
     const f = $('#grp');
     if (f) {
       let sex = (f.querySelector('#grsex .on') || {}).dataset?.v;
       f.querySelectorAll('#grsex button').forEach(b => b.onclick = () => { sex = b.dataset.v; f.querySelectorAll('#grsex button').forEach(x => x.classList.toggle('on', x === b)); });
-      f.onsubmit = async e => { e.preventDefault(); await api('PUT', '/app/growth', { sex, birth: $('#grb').value, mother: $('#grm').value, father: $('#grf').value }); toast(t('saved')); redraw(); };
+      f.onsubmit = async e => { e.preventDefault(); await api('PUT', '/app/growth' + q, { sex, birth: $('#grb').value, mother: $('#grm').value, father: $('#grf').value }); toast(t('saved')); redraw(); };
     }
     const a = $('#gra');
     if (a) a.onsubmit = async e => {
       e.preventDefault();
       const at = Date.parse($('#grd').value + 'T12:00:00');
-      try { await api('POST', '/app/treatments', { kind: 'growth', at: Math.min(at, Date.now()), height: $('#grh').value, weight: $('#grw').value }); toast(t('saved')); redraw(); }
+      try { await api('POST', '/app/growth/points' + q, { at: Math.min(at, Date.now()), height: $('#grh').value, weight: $('#grw').value }); toast(t('saved')); redraw(); }
       catch (er) { $('#graerr').textContent = errText(er); }
     };
-    document.querySelectorAll('[data-grdel]').forEach(b => b.onclick = async () => { if (!confirm(t('confirmDelete'))) return; await api('DELETE', '/app/treatments/' + b.dataset.grdel); redraw(); });
+    document.querySelectorAll('[data-grdel]').forEach(b => b.onclick = async () => { if (!confirm(t('confirmDelete'))) return; await api('DELETE', '/app/growth/points/' + b.dataset.grdel + q); redraw(); });
   }
   async function growth() {
     const draw = async () => {
@@ -1799,7 +1800,7 @@
         $('#tb').outerHTML = `<div id="tb">${reportControls(null, days, off)}<div id="rep">${await reportHtml(token, days, name, off)}</div></div>`;
         wireReport((n, o) => { days = n; off = o; draw(); });
       }
-      if (tab === 'growth') $('#tb').outerHTML = `<div id="tb">${await growthHtml(token)}</div>`;
+      if (tab === 'growth') { $('#tb').outerHTML = `<div id="tb">${await growthHtml(token)}</div>`; wireGrowth(draw, token); }
       if (tab === 'notes') {
         const notes = await api('GET', '/app/notes?share=' + encodeURIComponent(token));
         api('POST', '/app/patients/' + encodeURIComponent(token) + '/read').catch(() => {});

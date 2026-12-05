@@ -56,4 +56,28 @@ P.forEach(([parent, child, base, swing, hypoP, stopH, msg, addedD], k) => {
   db.prepare('INSERT INTO doctor_patients (doctor_id, share_token, added_at) VALUES (?,?,?)').run(did, token, now - addedD * 864e5);
   if (msg) db.prepare('INSERT INTO notes (user_id, author_id, kind, text, created_at) VALUES (?,?,?,?,?)').run(uid, uid, 'message', msg, now - (1 + k) * 1800e3);
 });
+// Growth chart for every demo patient: measured every 3 months over the last 3 years.
+// Тимур drifts down across percentiles and Ерасыл loses weight lately, so the doctor has something to notice.
+{
+  global.window = global.window || {};
+  require(APP + '/public/growth-data.js'); require(APP + '/public/growth.js');
+  const G = global.window.ECG, MONTH = 30.4375 * 864e5;
+  const GIRLS = ['Амина', 'Сафия', 'Аружан', 'Милана', 'Ясмин', 'Камила', 'Айша'];
+  const val = (L, z) => (L[0] ? L[1] * Math.pow(1 + L[0] * L[2] * z, 1 / L[0]) : L[1] * Math.exp(L[2] * z));
+  P.forEach(([, child], k) => {
+    const uid = db.prepare('SELECT id FROM users WHERE email=?').get(`demo${k + 2}@endocontrol.app`).id;
+    const name = child.replace(/\s*\(.*/, ''), age = Number(/\((\d+)\)/.exec(child)[1]), sex = GIRLS.includes(name) ? 'f' : 'm';
+    const ageM = age * 12 + Math.floor(rnd() * 11), birthMs = now - ageM * MONTH, birth = new Date(birthMs).toISOString().slice(0, 10);
+    const mother = Math.round(155 + rnd() * 15), father = Math.round(168 + rnd() * 17);
+    db.prepare('UPDATE users SET growth=?, birth_year=? WHERE id=?').run(JSON.stringify({ sex, birth, mother, father }), Number(birth.slice(0, 4)), uid);
+    const zh0 = (rnd() - 0.5) * 1.6, zw0 = zh0 + (rnd() - 0.3) * 0.8, out = [];
+    for (let m = Math.max(24, ageM - 36); m <= ageM; m += 3) {
+      const done = (m - Math.max(24, ageM - 36)) / 36;
+      const zh = zh0 - (name === 'Тимур' ? 1.1 * done : 0) + (rnd() - 0.5) * 0.1;
+      const zw = zw0 - (name === 'Ерасыл' && done > 0.75 ? 2.5 * (done - 0.75) : 0) + (rnd() - 0.5) * 0.15;
+      out.push({ eventType: 'Growth', created_at: new Date(birthMs + m * MONTH).toISOString(), height: Math.round(val(G.lms('h', sex, m), zh) * 10) / 10, weight: Math.round(val(G.lms('w', sex, m), zw) * 10) / 10, enteredBy: 'EndoControl' });
+    }
+    ns.insertTreatments(db, uid, out);
+  });
+}
 console.log('added', P.length);

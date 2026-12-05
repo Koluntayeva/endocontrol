@@ -387,3 +387,29 @@ test('growth chart: profile, measurements with percentiles, doctor reads via sha
   assert.deepEqual(G.target('f', 163, 183) && [G.target('f', 163, 183).lo, G.target('f', 163, 183).hi], [158, 175]);
   server.close();
 });
+
+test('growth chart: the patient\'s doctor adds a measurement at the visit, others cannot', async () => {
+  await new Promise(r => server.listen(0, r));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const j = { 'Content-Type': 'application/json', 'X-EC': '1' };
+  const reg = async (email, role) => (await fetch(base + '/app/register', { method: 'POST', headers: j, body: JSON.stringify({ email, password: 'abcd1234', name: email, consent: true, role }) })).headers.get('set-cookie').split(';')[0];
+  const fam = await reg('gf@e.st'), doc = await reg('gd@e.st', 'doctor'), other = await reg('go@e.st', 'doctor');
+  const share = await (await fetch(base + '/app/shares', { method: 'POST', headers: { ...j, cookie: fam }, body: '{}' })).json();
+  await fetch(base + '/app/patients', { method: 'POST', headers: { ...j, cookie: doc }, body: JSON.stringify({ token: share.token }) });
+  let r = await fetch(`${base}/app/growth/points?share=${share.token}`, { method: 'POST', headers: { ...j, cookie: doc }, body: JSON.stringify({ height: '131,2', weight: 29 }) });
+  assert.equal(r.status, 200);
+  r = await fetch(`${base}/app/growth/points?share=${share.token}`, { method: 'POST', headers: { ...j, cookie: other }, body: JSON.stringify({ height: 120 }) });
+  assert.equal(r.status, 403);
+  r = await fetch(`${base}/app/growth?share=${share.token}`, { method: 'PUT', headers: { ...j, cookie: doc }, body: JSON.stringify({ sex: 'm', birth: '2017-01-01' }) });
+  assert.equal(r.status, 200);
+  const asDoc = await (await fetch(`${base}/app/growth?share=${share.token}`, { headers: { cookie: doc } })).json();
+  assert.equal(asDoc.readOnly, false);
+  assert.equal(asDoc.points[0].height, 131.2);
+  assert.equal(asDoc.points[0].by, 'gd@e.st');
+  assert.equal(asDoc.profile.sex, 'm');
+  assert.equal((await (await fetch(`${base}/app/growth?share=${share.token}`)).json()).readOnly, true);
+  const own = await (await fetch(base + '/app/growth', { headers: { cookie: fam } })).json();
+  r = await fetch(`${base}/app/growth/points/${own.points[0].id}`, { method: 'DELETE', headers: { ...j, cookie: fam } });
+  assert.equal((await (await fetch(base + '/app/growth', { headers: { cookie: fam } })).json()).points.length, 0);
+  server.close();
+});

@@ -418,21 +418,50 @@ route('DELETE', '/app/treatments/:id', async ctx => {
 // Growth chart: the child's sex, birth date and parents' heights, plus every height/weight measurement.
 // Own data, or read-only via ?share=token (doctor).
 const growthProfile = u => { try { return JSON.parse(u.growth || '{}') || {}; } catch { return {}; } };
+// Who may change growth data: the family, or a doctor who keeps this patient in the list (height measured at the visit).
+function growthWriter(ctx, required = true) {
+  const u = ctx.user; const token = ctx.url.searchParams.get('share');
+  if (!u) { if (required) throw new HttpError(401, 'unauthorized'); return null; }
+  if (!token) return { userId: u.id, by: null };
+  const s = shareByToken(token); if (!s) throw new HttpError(404, 'share_not_found');
+  if (u.role !== 'doctor' || !db.prepare('SELECT 1 FROM doctor_patients WHERE doctor_id=? AND share_token=?').get(u.id, token)) {
+    if (required) throw new HttpError(403, 'forbidden'); return null;
+  }
+  return { userId: s.user_id, by: u.name };
+}
 route('GET', '/app/growth', async ctx => {
   const s = subjectFor(ctx);
   const u = db.prepare('SELECT name, patient_name, birth_year, growth FROM users WHERE id=?').get(s.userId);
   const rows = db.prepare("SELECT * FROM treatments WHERE user_id=? AND event_type IN ('Growth','Weight') ORDER BY created_at").all(s.userId).map(ns.formatTreatment);
-  const points = rows.map(x => ({ id: x._id, at: x.mills, height: x.height > 0 ? x.height : null, weight: x.weight > 0 ? x.weight : null, kind: x.eventType }))
+  const points = rows.map(x => ({ id: x._id, at: x.mills, height: x.height > 0 ? x.height : null, weight: x.weight > 0 ? x.weight : null, kind: x.eventType, by: x.byDoctor || null }))
     .filter(p => p.height || p.weight);
-  return { profile: growthProfile(u), birth_year: u.birth_year, name: u.patient_name || u.name, points, readOnly: !s.write };
+  const canEdit = s.write || !!growthWriter(ctx, false);
+  return { profile: growthProfile(u), birth_year: u.birth_year, name: u.patient_name || u.name, points, readOnly: !canEdit };
 });
 route('PUT', '/app/growth', async ctx => {
-  const u = requireUser(ctx); const b = await jsonBody(ctx.req);
+  const w = growthWriter(ctx); const u = { id: w.userId }; const b = await jsonBody(ctx.req);
   const h = v => { const x = parseFloat(String(v ?? '').replace(',', '.')); return x >= 120 && x <= 230 ? Math.round(x * 10) / 10 : null; };
   const birth = /^\d{4}-\d{2}-\d{2}$/.test(b.birth || '') && !isNaN(Date.parse(b.birth)) && Date.parse(b.birth) <= Date.now() ? b.birth : null;
   const g = { sex: b.sex === 'm' || b.sex === 'f' ? b.sex : null, birth, mother: h(b.mother), father: h(b.father) };
   db.prepare('UPDATE users SET growth=?' + (birth ? ', birth_year=?' : '') + ' WHERE id=?').run(...[JSON.stringify(g), ...(birth ? [Number(birth.slice(0, 4))] : []), u.id]);
   return g;
+});
+
+// A height/weight measurement, by the family or by the patient's doctor (?share=token).
+route('POST', '/app/growth/points', async ctx => {
+  const w = growthWriter(ctx); const b = await jsonBody(ctx.req);
+  const n = v => { const x = parseFloat(String(v ?? '').replace(',', '.')); return Number.isFinite(x) && x > 0 ? Math.round(x * 10) / 10 : undefined; };
+  const height = n(b.height), weight = n(b.weight), at = ns.toMillis(b.at) ?? Date.now();
+  if (!(height || weight) || (height && !(height >= 40 && height <= 230)) || (weight && !(weight >= 2 && weight <= 300))) throw bad('bad_number');
+  if (at > Date.now() + 3600e3) throw bad('bad_time');
+  try {
+    return ns.insertTreatments(db, w.userId, [{ eventType: 'Growth', created_at: new Date(at).toISOString(), height, weight, byDoctor: w.by || undefined, enteredBy: APP_NAME }])[0];
+  } catch (e) { if (/UNIQUE/i.test(e.message)) throw bad('time_taken'); throw e; }
+});
+route('DELETE', '/app/growth/points/:id', async ctx => {
+  const w = growthWriter(ctx);
+  db.prepare("DELETE FROM treatments WHERE id=? AND user_id=? AND event_type='Growth'").run(Number(ctx.params.id), w.userId);
+  return { ok: true };
 });
 
 // Cloud bridges
