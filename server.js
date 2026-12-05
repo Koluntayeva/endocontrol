@@ -359,6 +359,8 @@ route('POST', '/app/treatments', async ctx => {
     bg: { eventType: 'BG Check', glucose: n(b.value), glucoseType: 'Finger', units: 'mg/dl', bgContext: pick(b.bgContext, ['fasting', 'before', 'after', 'bedtime', 'night', 'random']) },
     med: { eventType: 'Medication', meds },
     weight: { eventType: 'Weight', weight: n(b.value), fat: n(b.fat) },
+    // A height (cm) and/or weight (kg) measurement for the growth chart.
+    growth: { eventType: 'Growth', height: n(b.height), weight: n(b.weight) },
     exercise: { eventType: 'Exercise', duration: n(b.value) || undefined },
     note: { eventType: 'Note' },
   };
@@ -367,6 +369,8 @@ route('POST', '/app/treatments', async ctx => {
   if (b.kind === 'med' && !meds.length) throw bad('empty_entry');
   if (b.kind === 'weight' && !(k.weight > 0 && k.weight < 400)) throw bad('bad_number');
   if (b.kind === 'weight' && k.fat !== undefined && !(k.fat < 80)) throw bad('bad_number');
+  if (b.kind === 'growth' && (!(k.height || k.weight) || (k.height && !(k.height >= 40 && k.height <= 230)) || (k.weight && !(k.weight >= 2 && k.weight <= 300)))) throw bad('bad_number');
+  if (b.kind === 'growth' && at > Date.now() + 3600e3) throw bad('bad_time');
   if (['carbs', 'insulin', 'bg'].includes(b.kind) && k[b.kind === 'bg' ? 'glucose' : b.kind] === undefined) throw bad('bad_number');
   // Glucose at the moment of the meal: the value typed in, otherwise the sensor reading nearest to that time.
   if (b.kind === 'meal') {
@@ -409,6 +413,26 @@ route('DELETE', '/app/treatments/:id', async ctx => {
   const u = requireUser(ctx);
   db.prepare('DELETE FROM treatments WHERE id=? AND user_id=?').run(Number(ctx.params.id), u.id);
   return { ok: true };
+});
+
+// Growth chart: the child's sex, birth date and parents' heights, plus every height/weight measurement.
+// Own data, or read-only via ?share=token (doctor).
+const growthProfile = u => { try { return JSON.parse(u.growth || '{}') || {}; } catch { return {}; } };
+route('GET', '/app/growth', async ctx => {
+  const s = subjectFor(ctx);
+  const u = db.prepare('SELECT name, patient_name, birth_year, growth FROM users WHERE id=?').get(s.userId);
+  const rows = db.prepare("SELECT * FROM treatments WHERE user_id=? AND event_type IN ('Growth','Weight') ORDER BY created_at").all(s.userId).map(ns.formatTreatment);
+  const points = rows.map(x => ({ id: x._id, at: x.mills, height: x.height > 0 ? x.height : null, weight: x.weight > 0 ? x.weight : null, kind: x.eventType }))
+    .filter(p => p.height || p.weight);
+  return { profile: growthProfile(u), birth_year: u.birth_year, name: u.patient_name || u.name, points, readOnly: !s.write };
+});
+route('PUT', '/app/growth', async ctx => {
+  const u = requireUser(ctx); const b = await jsonBody(ctx.req);
+  const h = v => { const x = parseFloat(String(v ?? '').replace(',', '.')); return x >= 120 && x <= 230 ? Math.round(x * 10) / 10 : null; };
+  const birth = /^\d{4}-\d{2}-\d{2}$/.test(b.birth || '') && !isNaN(Date.parse(b.birth)) && Date.parse(b.birth) <= Date.now() ? b.birth : null;
+  const g = { sex: b.sex === 'm' || b.sex === 'f' ? b.sex : null, birth, mother: h(b.mother), father: h(b.father) };
+  db.prepare('UPDATE users SET growth=?' + (birth ? ', birth_year=?' : '') + ' WHERE id=?').run(...[JSON.stringify(g), ...(birth ? [Number(birth.slice(0, 4))] : []), u.id]);
+  return g;
 });
 
 // Cloud bridges

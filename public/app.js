@@ -366,7 +366,7 @@
     if (!S.me) { if (page === 'register') return register(); return login(); }
     const doc = S.me.user.role === 'doctor';
     const settingsPage = async a => { await settings(a); alertSettings(); };
-    const pages = doc ? { patients, p: doctorPatient, settings } : { home, connect, diary, reports, ai, school, share, events, settings: settingsPage };
+    const pages = doc ? { patients, p: doctorPatient, settings } : { home, connect, diary, reports, growth, ai, school, share, events, settings: settingsPage };
     const fn = pages[page] || (doc ? patients : home);
     if (!pages[page]) history.replaceState(null, '', doc ? '#/patients' : '#/home');
     view.innerHTML = `<div class="loading">${esc(t('loading'))}</div>`;
@@ -1337,8 +1337,14 @@
     }
     const pats = `<div class="card"><h2 class="hic">${icon('ai')}${esc(t('patterns'))}</h2>${insights(d.entries, lo, hi).map(x => `<p class="small" style="margin:6px 0">• ${esc(x)}</p>`).join('')}</div>`;
     const tirDays = one ? '' : `<div class="card indigo"><h2 class="hic">${icon('calendar')}${esc(t('tirByDay'))}</h2>${C.dailyBars(perDay)}</div>`;
-    const multi = one ? '' : `<div class="card allowbreak"><h2 class="hic">${icon('calendar')}${esc(t('dailyCharts'))}</h2><div class="days">${[...perDay].reverse().map(x => `<div class="daycard"><div class="row small"><b>${esc(fmtDate(x.a, { weekday: 'short', day: '2-digit', month: '2-digit' }))}</b><span class="muted" style="margin-inline-start:auto">${esc(t('tir'))} ${x.st.n ? x.st.tir.toFixed(0) + '%' : '—'} · ${esc(t('mean'))} ${G(x.st.mean)}</span></div>
+    // Total daily insulin (bolus + basal injections); pump temp basals carry a rate, not a dose, so they are not added.
+    const insOf = ts => { let bo = 0, ba = 0; for (const x of ts) { const v = +x.insulin || 0; if (!(v > 0) || /temp basal/i.test(x.eventType)) continue; if (/basal/i.test(x.eventType)) ba += v; else bo += v; } return { bo, ba, all: bo + ba }; };
+    for (const x of perDay) x.ins = insOf(x.ts);
+    const insDays = perDay.filter(x => x.ins.all > 0), tddAvg = insDays.length ? insDays.reduce((a, x) => a + x.ins.all, 0) / insDays.length : 0;
+    const insLine = i => i.all > 0 ? `<div class="small daytdd">💉 ${esc(t('tddDay'))}: <b>${esc(fmtG1(i.all))} ${esc(t('uIns'))}</b> <span class="muted">(${esc(t('fdBolus'))} ${esc(fmtG1(i.bo))} · ${esc(t('insBasal'))} ${esc(fmtG1(i.ba))})</span></div>` : '';
+    const multi = one ? '' : `<div class="card allowbreak"><h2 class="hic">${icon('calendar')}${esc(t('dailyCharts'))}</h2>${tddAvg ? `<p class="small" style="margin:0 0 10px">💉 ${esc(t('tddAvg', { n: insDays.length }))}: <b>${esc(fmtG1(tddAvg))} ${esc(t('uIns'))}</b></p>` : ''}<div class="days">${[...perDay].reverse().map(x => `<div class="daycard"><div class="row small"><b>${esc(fmtDate(x.a, { weekday: 'short', day: '2-digit', month: '2-digit' }))}</b><span class="muted" style="margin-inline-start:auto">${esc(t('tir'))} ${x.st.n ? x.st.tir.toFixed(0) + '%' : '—'} · ${esc(t('mean'))} ${G(x.st.mean)}</span></div>
         ${C.line(x.es, x.a, x.b, { lo, hi, units, treatments: x.ts, locale: locale(), height: 170, thin: true })}
+        ${insLine(x.ins)}
         ${x.ts.length ? `<div class="tiny muted">${x.ts.map(tr => `${fmtTime(tr.mills)} ${esc(trTitle(tr))} ${esc(trValue(tr))}`).join(' · ')}</div>` : ''}</div>`).join('')}</div></div>`;
     let ratios = ''; try { ratios = ratiosCard(await ratiosFor(share)); } catch { ratios = ''; }
     // Same order as the home screen: dark cards with the glucose and its charts first, then light cards with numbers.
@@ -1371,10 +1377,102 @@
     document.querySelectorAll('#dnav button').forEach(b => b.onclick = () => redraw(1, b.dataset.o === '0' ? 0 : Math.min(0, off + +b.dataset.o)));
     const p = $('#pdf'); if (p) p.onclick = () => { document.querySelectorAll('details.rtcalc').forEach(x => { x.open = true; }); if (window.EC_DEMO) return toast(t('demoNoPdf')); toast(t('pdfHint')); setTimeout(() => window.print(), 400); };
   }
+  // ------------------------------------------------------------ growth chart (height, weight, BMI by age; CDC 2–20 years)
+  // share: a doctor's or family share token (read-only), otherwise the user's own data.
+  async function growthHtml(share) {
+    const g = await api('GET', '/app/growth' + (share ? '?share=' + encodeURIComponent(share) : ''));
+    const pr = g.profile || {}, sex = pr.sex, birth = pr.birth;
+    const num = v => fmtG1(Math.round(v * 10) / 10);
+    const pctTxt = a => (a ? (a.pct < 3 ? '< 3' : a.pct > 97 ? '> 97' : String(Math.round(a.pct))) : '—');
+    const ageTxt = m => { const y = Math.floor(m / 12), mo = Math.floor(m - y * 12); return t('grAgeYM', { y, m: mo }); };
+    const pts = g.points.map(p => ({ ...p, m: birth ? ECG.ageMonths(birth, p.at) : null }));
+    // BMI needs a height: the same entry, otherwise the nearest height within 60 days.
+    const hs = pts.filter(p => p.height);
+    for (const p of pts) {
+      if (!p.weight) continue;
+      const h = p.height ? p : hs.slice().sort((a, b) => Math.abs(a.at - p.at) - Math.abs(b.at - p.at))[0];
+      if (h && Math.abs(h.at - p.at) <= 60 * 864e5) p.bmi = p.weight / ((h.height / 100) ** 2);
+    }
+    for (const p of pts) if (sex && p.m != null) { p.hA = p.height && ECG.assess('h', sex, p.m, p.height); p.wA = p.weight && ECG.assess('w', sex, p.m, p.weight); p.bA = p.bmi && ECG.assess('b', sex, p.m, p.bmi); }
+    const tg = ECG.target(sex, pr.mother, pr.father);
+    const vel = ECG.velocity(hs);
+    const lastH = hs[hs.length - 1], lastW = pts.filter(p => p.weight).pop(), lastB = pts.filter(p => p.bmi).pop();
+    const nowM = birth ? ECG.ageMonths(birth, Date.now()) : null;
+    const ro = share || g.readOnly;
+
+    const profile = ro ? '' : `<div class="card"><h2 class="hic">${icon('settings')}${esc(t('grProfile'))}</h2>
+      <form id="grp" class="grid g2">
+        <div class="fld"><label>${esc(t('grSex'))}</label><div class="seg" id="grsex">${[['f', 'grGirl'], ['m', 'grBoy']].map(([v, k]) => `<button type="button" data-v="${v}" class="${sex === v ? 'on' : ''}">${esc(t(k))}</button>`).join('')}</div></div>
+        <div class="fld"><label for="grb">${esc(t('grBirth'))}</label><input type="date" id="grb" value="${esc(birth || '')}" max="${new Date().toISOString().slice(0, 10)}"></div>
+        <div class="fld"><label for="grm">${esc(t('grMother'))}</label><input id="grm" inputmode="decimal" value="${pr.mother ? esc(num(pr.mother)) : ''}" placeholder="163"></div>
+        <div class="fld"><label for="grf">${esc(t('grFather'))}</label><input id="grf" inputmode="decimal" value="${pr.father ? esc(num(pr.father)) : ''}" placeholder="183"></div>
+        <div><button class="btn">${esc(t('save'))}</button></div>
+      </form></div>`;
+    if (!sex || !birth) return profile + `<div class="card muted">${esc(t(ro ? 'grNoProfileRo' : 'grNeedProfile'))}</div>`;
+
+    const add = ro ? '' : `<div class="card"><h2 class="hic">${icon('scale')}${esc(t('grAdd'))}</h2>
+      <form id="gra" class="grid g4" style="align-items:end">
+        <div class="fld"><label for="grd">${esc(t('grDate'))}</label><input type="date" id="grd" value="${new Date().toISOString().slice(0, 10)}" max="${new Date().toISOString().slice(0, 10)}"></div>
+        <div class="fld"><label for="grh">${esc(t('grHeight'))}, ${esc(t('cm'))}</label><input id="grh" inputmode="decimal" placeholder="${lastH ? esc(num(lastH.height)) : ''}"></div>
+        <div class="fld"><label for="grw">${esc(t('grWeight'))}, ${esc(t('kgU'))}</label><input id="grw" inputmode="decimal" placeholder="${lastW ? esc(num(lastW.weight)) : ''}"></div>
+        <div><button class="btn">${esc(t('grAddBtn'))}</button></div>
+      </form><p class="small err" id="graerr"></p></div>`;
+
+    const tile = (cls, label, val, unit, a, extra) => `<div class="dtile ${cls}"><span>${esc(label)}</span><b>${val != null ? esc(num(val)) + `<small> ${esc(unit)}</small>` : '—'}</b>${a ? `<em class="small">${esc(t('grPct', { p: pctTxt(a) }))} · SDS ${esc(fmtG1(Math.round(a.z * 100) / 100))}</em>` : ''}${extra || ''}</div>`;
+    const tiles = `<div class="card"><h2 class="hic">${icon('calendar')}${esc(t('grNow'))}: ${esc(ageTxt(nowM))}</h2><div class="dtiles grtiles">
+      ${tile('sky', t('grHeight'), lastH && lastH.height, t('cm'), lastH && lastH.hA)}
+      ${tile('peach', t('grWeight'), lastW && lastW.weight, t('kgU'), lastW && lastW.wA)}
+      ${tile('violet', t('grBmi'), lastB && lastB.bmi, t('kgm2'), lastB && lastB.bA)}
+      ${tile('yellow', t('grVel'), vel && vel.v, t('cmYear'), null, vel ? `<em class="small">${esc(t('grVelOver', { m: Math.round(vel.years * 12) }))}</em>` : '')}</div>
+      ${tg ? `<p class="small" style="margin:10px 0 0">🎯 ${esc(t('grTarget', { v: num(tg.mid), lo: num(tg.lo), hi: num(tg.hi), p: Math.round(tg.pct) }))}</p>` : ''}
+      ${lastH && lastH.m < ECG.MIN_M ? `<p class="small muted">${esc(t('grUnder2'))}</p>` : ''}</div>`;
+
+    const lbl = (p, v, u) => `${fmtDate(p.at)} · ${ageTxt(p.m)} · ${num(v)} ${u}`;
+    const ch = (tab, key, unit, title, extra = {}) => `<div class="card grcard"><h2>${esc(title)}</h2>${ECG.chart({ tab, sex, unit, title, nowM, nowLabel: t('grNowShort'), xLabel: t('grAgeAxis'),
+      points: pts.filter(p => p[key] && p.m != null).map(p => ({ m: p.m, v: p[key], label: lbl(p, p[key], unit) })), ...extra })}
+      <div class="legend">${esc(t('grLegend'))}${extra.target ? ' · ' + esc(t('grLegendTarget')) : ''}</div></div>`;
+    const charts = ch('h', 'height', t('cm'), t('grChartH'), { target: tg, targetTitle: tg ? t('grTarget', { v: num(tg.mid), lo: num(tg.lo), hi: num(tg.hi), p: Math.round(tg.pct) }) : '' })
+      + ch('w', 'weight', t('kgU'), t('grChartW')) + ch('b', 'bmi', t('kgm2'), t('grChartB'));
+
+    const rows = pts.slice().reverse();
+    const table = `<div class="card"><h2>${esc(t('grList'))}</h2>${rows.length ? `<div class="grtable"><table><thead><tr><th>${esc(t('grDate'))}</th><th>${esc(t('grAge'))}</th><th>${esc(t('grHeight'))}</th><th>${esc(t('grWeight'))}</th><th>${esc(t('grBmi'))}</th>${ro ? '' : '<th></th>'}</tr></thead><tbody>
+      ${rows.map(p => `<tr><td>${esc(fmtDate(p.at))}</td><td>${esc(ageTxt(p.m))}</td>
+        <td>${p.height ? `<b>${esc(num(p.height))}</b> <span class="muted small">${esc(t('grPctShort', { p: pctTxt(p.hA) }))}</span>` : '—'}</td>
+        <td>${p.weight ? `<b>${esc(num(p.weight))}</b> <span class="muted small">${esc(t('grPctShort', { p: pctTxt(p.wA) }))}</span>` : '—'}</td>
+        <td>${p.bmi ? `${esc(num(p.bmi))} <span class="muted small">${esc(t('grPctShort', { p: pctTxt(p.bA) }))}</span>` : '—'}</td>
+        ${ro ? '' : `<td>${p.kind === 'Growth' ? `<button class="xdel" data-grdel="${esc(p.id)}" aria-label="${esc(t('delete'))}">✕</button>` : ''}</td>`}</tr>`).join('')}</tbody></table></div>` : `<p class="muted small">${esc(t('grEmpty'))}</p>`}</div>`;
+    return profile.replace('<div class="card">', '<details class="card grprof"' + (tg ? '' : ' open') + '><summary>' + esc(t('grProfile')) + (tg ? ' · ' + esc(t(sex === 'f' ? 'grGirl' : 'grBoy')) + ', ' + esc(fmtDate(Date.parse(birth))) : '') + '</summary><div>').replace(/<\/form><\/div>$/, '</form></div></details>')
+      + tiles + add + charts + table + `<p class="small muted">${esc(t('grSource'))}</p>`;
+  }
+  function wireGrowth(redraw) {
+    const f = $('#grp');
+    if (f) {
+      let sex = (f.querySelector('#grsex .on') || {}).dataset?.v;
+      f.querySelectorAll('#grsex button').forEach(b => b.onclick = () => { sex = b.dataset.v; f.querySelectorAll('#grsex button').forEach(x => x.classList.toggle('on', x === b)); });
+      f.onsubmit = async e => { e.preventDefault(); await api('PUT', '/app/growth', { sex, birth: $('#grb').value, mother: $('#grm').value, father: $('#grf').value }); toast(t('saved')); redraw(); };
+    }
+    const a = $('#gra');
+    if (a) a.onsubmit = async e => {
+      e.preventDefault();
+      const at = Date.parse($('#grd').value + 'T12:00:00');
+      try { await api('POST', '/app/treatments', { kind: 'growth', at: Math.min(at, Date.now()), height: $('#grh').value, weight: $('#grw').value }); toast(t('saved')); redraw(); }
+      catch (er) { $('#graerr').textContent = errText(er); }
+    };
+    document.querySelectorAll('[data-grdel]').forEach(b => b.onclick = async () => { if (!confirm(t('confirmDelete'))) return; await api('DELETE', '/app/treatments/' + b.dataset.grdel); redraw(); });
+  }
+  async function growth() {
+    const draw = async () => {
+      $('#view').innerHTML = `${pageHead('scale', esc(t('grTitle')), t('grSub'), 'sky')}<div id="grv" class="loading">${esc(t('loading'))}</div>`;
+      $('#grv').outerHTML = `<div id="grv">${await growthHtml(null)}</div>`;
+      wireGrowth(draw);
+    };
+    await draw();
+  }
+
   async function reports() {
     let days = 14, off = 0;
     const draw = async () => {
-      $('#view').innerHTML = `<div class="no-print">${pageHead('reports', esc(t('navReports')), t('stSub'), 'peach')}</div>${reportControls(null, days, off)}<div id="rep" class="loading">${esc(t('loading'))}</div>`;
+      $('#view').innerHTML = `<div class="no-print">${pageHead('reports', esc(t('navReports')), t('stSub'), 'peach', `<a class="btn sm ghost" href="#/growth">📏 ${esc(t('grTitle'))}</a>`)}</div>${reportControls(null, days, off)}<div id="rep" class="loading">${esc(t('loading'))}</div>`;
       wireReport((n, o) => { days = n; off = o; draw(); });
       $('#rep').outerHTML = `<div id="rep">${await reportHtml(null, days, undefined, off)}</div>`;
       if (S.scrollRatios) { S.scrollRatios = false; const c = $('#ratios'); if (c) c.scrollIntoView({ block: 'start', behavior: 'smooth' }); }
@@ -1694,13 +1792,14 @@
     const name = info.patient.patient_name || info.patient.name;
     const draw = async () => {
       $('#view').innerHTML = `<p class="no-print"><a href="#/patients">← ${esc(t('navPatients'))}</a></p>
-        <div class="seg no-print" id="tabs" style="margin-bottom:12px">${[['overview', 'overview'], ['report', 'navReports'], ['notes', 'messages']].map(([id, k]) => `<button data-t="${id}" class="${tab === id ? 'on' : ''}">${esc(t(k))}</button>`).join('')}</div><div id="tb" class="loading">${esc(t('loading'))}</div>`;
+        <div class="seg no-print" id="tabs" style="margin-bottom:12px">${[['overview', 'overview'], ['report', 'navReports'], ['growth', 'grTitle'], ['notes', 'messages']].map(([id, k]) => `<button data-t="${id}" class="${tab === id ? 'on' : ''}">${esc(t(k))}</button>`).join('')}</div><div id="tb" class="loading">${esc(t('loading'))}</div>`;
       document.querySelectorAll('#tabs button').forEach(b => b.onclick = () => { tab = b.dataset.t; draw(); });
       if (tab === 'overview') $('#tb').outerHTML = `<div id="tb">${await overviewHtml(token, name)}</div>`;
       if (tab === 'report') {
         $('#tb').outerHTML = `<div id="tb">${reportControls(null, days, off)}<div id="rep">${await reportHtml(token, days, name, off)}</div></div>`;
         wireReport((n, o) => { days = n; off = o; draw(); });
       }
+      if (tab === 'growth') $('#tb').outerHTML = `<div id="tb">${await growthHtml(token)}</div>`;
       if (tab === 'notes') {
         const notes = await api('GET', '/app/notes?share=' + encodeURIComponent(token));
         api('POST', '/app/patients/' + encodeURIComponent(token) + '/read').catch(() => {});

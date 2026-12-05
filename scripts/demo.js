@@ -63,6 +63,22 @@ for (let d = 0; d < 30; d++) {
 ns.insertEntries(db, pid, entries, 'api');
 ns.insertTreatments(db, pid, treatments);
 
+// Growth chart: a 9-year-old boy measured every 6 months since age 3, a little below average height.
+{
+  global.window = global.window || {};
+  require('../public/growth-data.js'); require('../public/growth.js');
+  const G = global.window.ECG, birthMs = Date.now() - (9 * 12 + 4) * 30.4375 * 864e5;
+  const birth = new Date(birthMs).toISOString().slice(0, 10);
+  db.prepare('UPDATE users SET growth=?, birth_year=? WHERE id=?').run(JSON.stringify({ sex: 'm', birth, mother: 162, father: 177 }), Number(birth.slice(0, 4)), pid);
+  const at = z => (L => (L[0] ? L[1] * Math.pow(1 + L[0] * L[2] * z, 1 / L[0]) : L[1] * Math.exp(L[2] * z)));
+  const growth = [];
+  for (let m = 36; m <= 9 * 12 + 3; m += 6) {
+    const h = at(-0.35 + (m - 36) / 600 + (rnd() - 0.5) * 0.12)(G.lms('h', 'm', m)), w = at(0.1 + (m - 36) / 400 + (rnd() - 0.5) * 0.15)(G.lms('w', 'm', m));
+    growth.push({ eventType: 'Growth', created_at: new Date(birthMs + m * 30.4375 * 864e5).toISOString(), height: Math.round(h * 10) / 10, weight: Math.round(w * 10) / 10, enteredBy: 'EndoControl' });
+  }
+  ns.insertTreatments(db, pid, growth);
+}
+
 const token = 'r-demo' + sec.randomToken(8);
 db.prepare('INSERT INTO shares (token, user_id, label, created_at) VALUES (?,?,?,?)').run(token, pid, 'Dr. Nurlanova', Date.now());
 db.prepare('INSERT INTO doctor_patients (doctor_id, share_token, added_at) VALUES (?,?,?)').run(did, token, Date.now() - 864e5);

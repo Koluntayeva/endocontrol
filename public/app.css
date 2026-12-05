@@ -782,3 +782,29 @@ body.has-galert .hypotimer{top:calc(190px + env(safe-area-inset-top))}
 .rtcalc summary::-webkit-details-marker{display:none}.rtcalc summary::after{content:" ›"}.rtcalc[open] summary::after{content:" ⌄"}
 @media (max-width:560px){.rtgrid{grid-template-columns:1fr}}
 @media print{.rtmeal,.rtisf{background:#fff;border:1px solid #ddd}}
+
+/* growth chart */
+.grcard h2{margin-bottom:6px}
+.grchart{width:100%;height:auto;display:block}
+.grchart .gr-grid{stroke:var(--line);stroke-width:.6}
+.grchart .gr-grid.b{stroke-width:1.1}
+.grchart .gr-band{fill:var(--accent);opacity:.05}
+.grchart .gr-band.mid{opacity:.08}
+.grchart .gr-line{fill:none;stroke:var(--muted);stroke-width:.9;opacity:.75}
+.grchart .gr-line.edge{stroke-width:1.5}
+.grchart .gr-line.p50{stroke:var(--text);stroke-width:2.2;opacity:.85}
+.grchart .gr-pl{font-size:10.5px;font-weight:700}
+.grchart .gr-track{fill:none;stroke:var(--accent);stroke-width:2.4}
+.grchart .gr-pt{fill:var(--accent);stroke:var(--card);stroke-width:2}
+.grchart .gr-now{stroke:var(--accent2);stroke-dasharray:4 4;stroke-width:1.2}
+.grchart .gr-nowt{fill:var(--accent2);font-weight:700}
+.grchart .gr-target line{stroke:var(--warm);stroke-width:3;stroke-linecap:round}
+.grchart .gr-target circle{fill:var(--warm)}
+.grchart .gr-ax{font-size:11px}
+.grtiles em{display:block;font-style:normal;color:var(--muted);margin-top:2px}
+.grprof summary{cursor:pointer;font-weight:700}
+.grtable{overflow-x:auto}
+.grtable table{width:100%;border-collapse:collapse;font-size:14px}
+.grtable th,.grtable td{text-align:left;padding:8px 6px;border-bottom:1px solid var(--line);white-space:nowrap}
+.grtable th{font-size:12px;color:var(--muted);font-weight:600}
+.daytdd{margin-top:4px}

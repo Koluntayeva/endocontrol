@@ -361,3 +361,29 @@ test('AiDEX cloud: a follower account logs in, finds the shared patient and read
     assert.ok(seen[0].url.startsWith('https://china.pancares.com/backend/aidex-x/'));
   } finally { global.fetch = realFetch; }
 });
+
+test('growth chart: profile, measurements with percentiles, doctor reads via share, bad values refused', async () => {
+  await new Promise(r => server.listen(0, r));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const j = { 'Content-Type': 'application/json', 'X-EC': '1' };
+  let r = await fetch(base + '/app/register', { method: 'POST', headers: j, body: JSON.stringify({ email: 'gr@e.st', password: 'abcd1234', name: 'G', consent: true }) });
+  const cookie = r.headers.get('set-cookie').split(';')[0], h = { ...j, cookie };
+  r = await fetch(base + '/app/growth', { method: 'PUT', headers: h, body: JSON.stringify({ sex: 'f', birth: '2016-03-01', mother: '163', father: '183,0' }) });
+  assert.deepEqual(await r.json(), { sex: 'f', birth: '2016-03-01', mother: 163, father: 183 });
+  r = await fetch(base + '/app/treatments', { method: 'POST', headers: h, body: JSON.stringify({ kind: 'growth', at: Date.parse('2024-03-01T12:00:00Z'), height: '128,5', weight: '26' }) });
+  assert.equal(r.status, 200);
+  r = await fetch(base + '/app/treatments', { method: 'POST', headers: h, body: JSON.stringify({ kind: 'growth', height: '500' }) });
+  assert.equal(r.status, 400);
+  r = await fetch(base + '/app/treatments', { method: 'POST', headers: h, body: JSON.stringify({ kind: 'weight', value: 27 }) });
+  const share = await (await fetch(base + '/app/shares', { method: 'POST', headers: h, body: '{}' })).json();
+  const g = await (await fetch(`${base}/app/growth?share=${share.token}`)).json();
+  assert.equal(g.readOnly, true);
+  assert.equal(g.profile.sex, 'f');
+  assert.deepEqual(g.points.map(p => [p.height, p.weight]), [[128.5, 26], [null, 27]]);
+  // Percentiles from the CDC tables: a girl of exactly 20 years at 163.34 cm is on the 50th.
+  global.window = {}; require('../public/growth-data.js'); require('../public/growth.js');
+  const G = global.window.ECG;
+  assert.ok(Math.abs(G.assess('h', 'f', 240, 163.338).pct - 50) < 0.1);
+  assert.deepEqual(G.target('f', 163, 183) && [G.target('f', 163, 183).lo, G.target('f', 163, 183).hi], [158, 175]);
+  server.close();
+});
